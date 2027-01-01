@@ -20,6 +20,11 @@
 --require は決め台詞・定型句の正確な文面が全ファイル合計で
 指定回数だけ出るかを照合する（必須台詞台帳用）。
 【】メッセージ行と「……」だけの場面区切り行の件数も表示する。
+追加チェックとして、地の文中心に空本文・見出しのみ、段落頭の全角空白、
+「これにより」、段落頭接続詞とその最大連続、意義づけ表現、コロン多用、
+Markdown残骸、漢語密度の近似、婉曲表現、重要性の過剰強調、美辞麗句の頻度、
+「だけでなく」系と「に至るまで」、ヘッジングの重ねも表示する
+（--json では prose_hints に入る。既存ゲート・終了コードには影響しない）。
 --profile zamaa は女性向けざまぁ／恋愛プロファイルのリズムゲート数値
 （段落文数と160字上限、平均文長、短文率、文長標準偏差と最短文、
 「た」止め率と連続、「ていた」「ながら」率、同程度の長さの連続、
@@ -114,6 +119,73 @@ TITLE_RE = re.compile(
 HEADING_RE = re.compile(r"^#\s+(.+?)\s*$")
 CONNECTIVE_RE = re.compile(
     r"けれど|けれども|けど|ので|のに|ながら|まま|し、|て、|が、|から、|ため、")
+
+# --- 追加チェック（地の文中心。台詞・内心段落と引用内は原則除く） ---
+# 段落頭に来やすい接続詞・接続表現。長いものから照合する。
+PARAGRAPH_HEAD_CONNECTIVES = [
+    "このように", "したがって", "言い換えれば", "結局のところ", "要するに",
+    "そのため", "その結果", "一方で", "加えて", "さらに", "しかし",
+    "そして", "つまり", "ただし", "そもそも", "たとえば", "例えば",
+    "一方", "なお", "まず", "次に", "最後に", "実際", "特に", "また",
+]
+# 意義づけ表現（出来事へ後付けで意味を付ける言い回し）
+SIGNIFICANCE_RE = re.compile(
+    r"(浮き彫りにして|示唆して|物語って|裏付けて|象徴して|明らかにして"
+    r"|証明して|示して|意味して)(?:おり|いる)")
+# 婉曲・迂言表現
+EUPHEMISM_RE = re.compile(
+    r"することができ(?:ます|ました|る|ない|た|、)"
+    r"|することが可能(?:です|である|だ)"
+    r"|ということが挙げられます|ことが挙げられます|挙げられます"
+    r"|において重要(?:です|である|だ)"
+    r"|であると考えられています|と考えられています|と考えられている"
+    r"|という側面があります|という側面もある|という側面も"
+    r"|であると言えます|と言えるでしょう|と言える"
+    r"|ではないでしょうか|という形になります|という形です")
+# 重要性の過剰強調
+IMPORTANCE_RE = re.compile(
+    r"重要な役割を果た(?:して|している|す|した)"
+    r"|中心的な役割を果た(?:して|している|す|した)"
+    r"|決定的な役割を果た(?:して|している|す|した)"
+    r"|不可欠な存在|欠かせない存在|不可欠"
+    r"|礎を築(?:く|いた|き|いている)"
+    r"|大きく貢献(?:して|している|した|する)"
+    r"|大きな貢献|重要な意味を持(?:つ|っている|った)"
+    r"|画期的な|画期的|革命的な|革新的な")
+# 美辞麗句（頻度を見る。長い語から照合して二重計数を避ける）
+ORNATE_PHRASES = [
+    "息を呑むような", "活気に満ちた", "唯一無二の", "彩り豊かな",
+    "眩いばかりの", "魅力的な", "神秘的な", "幻想的な", "華やかな",
+    "輝かしい", "心躍る", "圧巻の", "壮大な", "雄大な", "豊かな",
+]
+ORNATE_RE = re.compile("|".join(
+    re.escape(p) for p in sorted(ORNATE_PHRASES, key=len, reverse=True)))
+# ヘッジング（断定回避）。同一文・隣接文での重なりを見る。
+HEDGE_RE = re.compile(
+    r"かもしれません|かもしれない|可能性があります|可能性もあります"
+    r"|可能性もある|考えられています|考えられている|考えられる"
+    r"|と思われます|と思われる|ではないでしょうか"
+    r"|恐れがあります|場合があります|場合もある|でしょう")
+KANJI_RE = re.compile(r"[一-龯々〆ヶ]")
+KANJI_RUN_RE = re.compile(r"[一-龯々〆ヶ]{4,}")
+# 日本語の単語間に残った半角スペース（英単語間の空白は数えない）
+JP_HALFWIDTH_SPACE_RE = re.compile(
+    r"[ぁ-んァ-ヶ一-龯々] [ぁ-んァ-ヶ一-龯々]")
+COLON_LEADIN_RE = re.compile(
+    r"(?:以下の通り|次の通り|以下のとおり|次のとおり|以下に示す"
+    r"|次のよう|以下のよう)(?:です|である|だ)?[：:]")
+NOT_ONLY_RE = re.compile(r"だけでなく|だけではなく")
+
+
+def _hits_in_narration(narration_clean: list[tuple[int, str]],
+                       pattern: re.Pattern) -> list[dict]:
+    """地の文（引用除去済み）から pattern の一致を拾う。"""
+    return [{"line": n, "match": m.group(0)}
+            for n, p in narration_clean for m in pattern.finditer(p)]
+
+
+def _breakdown(hits: list[dict]) -> dict:
+    return dict(Counter(h["match"] for h in hits).most_common())
 
 
 def normalize_title(title: str) -> str:
@@ -635,6 +707,190 @@ def analyse(path: Path, divider: str | None, exclude: set[str],
         "duplicate_paragraphs": duplicate_paras,
         "ai_candidate_total": ai_candidate_total,
     }
+
+    # --- 追加チェック（表示・JSONのみ。既存ゲート・終了コードには影響しない） ---
+    # 地の文から引用内を除いたもの。台詞・内心段落は narration_paras に含まれない。
+    narration_clean = [(n, QUOTE_RE.sub("", p)) for n, p in narration_paras]
+    narration_text = "".join(p for _, p in narration_clean)
+    narration_chars = len(WHITESPACE_RE.sub("", narration_text))
+
+    def per_1000(count: int) -> float:
+        return round(count / narration_chars * 1000, 2) if narration_chars else 0
+
+    # 空本文・見出しのみ・極端に短い本文
+    heading_lines = [i for i, ln in enumerate(lines, 1)
+                     if ln.strip().startswith("#")]
+    empty_warning = None
+    if not paragraphs or body_chars_excl_whitespace == 0:
+        if heading_lines or title:
+            empty_warning = "タイトル・見出しだけで本文段落がありません"
+        else:
+            empty_warning = "本文が空です"
+    elif body_chars_excl_whitespace < 200:
+        empty_warning = (f"本文が{body_chars_excl_whitespace}字と極端に短いです"
+                         "（200字未満）")
+
+    # 段落頭の全角空白（地の文の行のみ。台詞・内心の行は除く）
+    fullwidth_indent_lines = [
+        i for i, ln in enumerate(lines, 1)
+        if ln.startswith("　") and ln.strip()
+        and not ln.strip().startswith(("「", "『", "（", "("))]
+
+    kore_ni_yori_hits = _hits_in_narration(
+        narration_clean, re.compile(r"これにより"))
+
+    # 段落頭接続詞の回数と最大連続（台詞・内心段落で連続は切れる）
+    head_connective_counts: Counter = Counter()
+    head_run = head_run_max = 0
+    for _, para in paragraphs:
+        word = None
+        if not is_dialogue(para) and not is_inner(para) \
+                and not is_bracket_message(para) and para != "……":
+            stripped = para.lstrip("　 ")
+            for cand in PARAGRAPH_HEAD_CONNECTIVES:
+                if stripped.startswith(cand):
+                    rest = stripped[len(cand):]
+                    # 「また」は読点・空白が続く場合だけ接続詞として数える
+                    if cand == "また" and not rest.startswith(("、", " ", "　")):
+                        continue
+                    word = cand
+                    break
+        if word:
+            head_connective_counts[word] += 1
+            head_run += 1
+            head_run_max = max(head_run_max, head_run)
+        else:
+            head_run = 0
+
+    significance_hits = _hits_in_narration(narration_clean, SIGNIFICANCE_RE)
+    euphemism_hits = _hits_in_narration(narration_clean, EUPHEMISM_RE)
+    importance_hits = _hits_in_narration(narration_clean, IMPORTANCE_RE)
+    ornate_hits = _hits_in_narration(narration_clean, ORNATE_RE)
+    not_only_hits = _hits_in_narration(narration_clean, NOT_ONLY_RE)
+    itaru_made_hits = _hits_in_narration(
+        narration_clean, re.compile(r"に至るまで"))
+
+    # コロン多用（行末コロンと「以下の通りです：」型）
+    colon_line_end_lines = [
+        i for i, ln in enumerate(lines, 1)
+        if ln.strip().endswith(("：", ":"))
+        and not ln.strip().startswith(("「", "『", "（", "(", "#"))]
+    colon_leadin_hits = _hits_in_narration(narration_clean, COLON_LEADIN_RE)
+    colon_total = narration_text.count("：") + narration_text.count(":")
+
+    # Markdown残骸（行頭#は先頭タイトル見出しを除いた残りを数える）
+    markdown_bold_hits = _hits_in_narration(
+        narration_clean, re.compile(r"\*\*"))
+    halfwidth_space_hits = _hits_in_narration(
+        narration_clean, JP_HALFWIDTH_SPACE_RE)
+    slash_hits = _hits_in_narration(narration_clean, re.compile(r"／"))
+    heading_residual_lines = [
+        i for i in heading_lines if i != title_line]
+
+    # 漢語密度の近似（地の文の漢字比率と漢字4字以上の連続）
+    kanji_count = len(KANJI_RE.findall(narration_text))
+    kanji_runs = KANJI_RUN_RE.findall(narration_text)
+    kanji_run_examples = list(dict.fromkeys(kanji_runs))[:10]
+
+    # ヘッジングの重ね（同一文に2つ以上、または同一段落の隣接文に各1つ以上）
+    hedge_stacks: list[dict] = []
+    for line_no, para in narration_clean:
+        para_sentences = sentences_of(para)
+        hedge_lists = [HEDGE_RE.findall(s) for s in para_sentences]
+        for s, hedges in zip(para_sentences, hedge_lists):
+            if len(hedges) >= 2:
+                hedge_stacks.append({"line": line_no, "kind": "同一文",
+                                     "hedges": hedges, "text": s[:80]})
+        for idx in range(len(para_sentences) - 1):
+            if hedge_lists[idx] and hedge_lists[idx + 1] \
+                    and len(hedge_lists[idx]) < 2 \
+                    and len(hedge_lists[idx + 1]) < 2:
+                hedge_stacks.append({
+                    "line": line_no, "kind": "隣接文",
+                    "hedges": hedge_lists[idx] + hedge_lists[idx + 1],
+                    "text": (para_sentences[idx]
+                             + para_sentences[idx + 1])[:80]})
+
+    prose_hints = {
+        "empty_body_warning": empty_warning,
+        "heading_lines": heading_lines,
+        "body_paragraph_count": len(paragraphs),
+        "fullwidth_indent": {
+            "count": len(fullwidth_indent_lines),
+            "lines": fullwidth_indent_lines,
+        },
+        "kore_ni_yori": {
+            "count": len(kore_ni_yori_hits),
+            "lines": [h["line"] for h in kore_ni_yori_hits],
+        },
+        "paragraph_head_connectives": {
+            "total": sum(head_connective_counts.values()),
+            "counts": dict(head_connective_counts.most_common()),
+            "max_consecutive": head_run_max,
+        },
+        "significance_expressions": {
+            "count": len(significance_hits),
+            "breakdown": _breakdown(significance_hits),
+            "hits": significance_hits[:20],
+        },
+        "colons": {
+            "line_end_count": len(colon_line_end_lines),
+            "line_end_lines": colon_line_end_lines,
+            "leadin_count": len(colon_leadin_hits),
+            "leadin_hits": colon_leadin_hits[:20],
+            "total_in_narration": colon_total,
+            "per_1000_narration_chars": per_1000(colon_total),
+        },
+        "markdown_residue": {
+            "bold_markers": {
+                "count": len(markdown_bold_hits),
+                "lines": [h["line"] for h in markdown_bold_hits]},
+            "halfwidth_space_between_japanese": {
+                "count": len(halfwidth_space_hits),
+                "lines": [h["line"] for h in halfwidth_space_hits],
+                "examples": [h["match"] for h in halfwidth_space_hits[:10]]},
+            "fullwidth_slash": {
+                "count": len(slash_hits),
+                "lines": [h["line"] for h in slash_hits]},
+            "heading_residual": {
+                "count": len(heading_residual_lines),
+                "lines": heading_residual_lines},
+        },
+        "kanji_density": {
+            "narration_chars_excl_whitespace": narration_chars,
+            "kanji_count": kanji_count,
+            "kanji_ratio": round(kanji_count / narration_chars, 3)
+            if narration_chars else 0,
+            "kanji_run_4plus_count": len(kanji_runs),
+            "kanji_run_4plus_examples": kanji_run_examples,
+        },
+        "euphemisms": {
+            "count": len(euphemism_hits),
+            "breakdown": _breakdown(euphemism_hits),
+            "hits": euphemism_hits[:20],
+        },
+        "importance_emphasis": {
+            "count": len(importance_hits),
+            "breakdown": _breakdown(importance_hits),
+            "hits": importance_hits[:20],
+        },
+        "ornate_phrases": {
+            "count": len(ornate_hits),
+            "per_1000_narration_chars": per_1000(len(ornate_hits)),
+            "breakdown": _breakdown(ornate_hits),
+        },
+        "not_only": {
+            "count": len(not_only_hits),
+            "per_1000_narration_chars": per_1000(len(not_only_hits)),
+            "breakdown": _breakdown(not_only_hits),
+            "lines": [h["line"] for h in not_only_hits],
+        },
+        "itaru_made": {
+            "count": len(itaru_made_hits),
+            "lines": [h["line"] for h in itaru_made_hits],
+        },
+        "hedge_stacks": hedge_stacks,
+    }
     return {
         "file": str(path),
         "title": title,
@@ -678,9 +934,68 @@ def analyse(path: Path, divider: str | None, exclude: set[str],
         "zamaa_gate": zamaa_gate,
         "josei_flow": josei_flow,
         "male_isekai": male_isekai,
+        "prose_hints": prose_hints,
         "normalized_title": normalize_title(title) if title else None,
         "_sentences_dup": {s: ls for s, ls in sentence_lines.items()},
     }
+
+
+def print_prose_hints(r: dict) -> None:
+    """追加チェックの表示（地の文中心。合否には使わない手がかり）。"""
+    ph = r.get("prose_hints")
+    if not ph:
+        return
+    print("-- 追加チェック（地の文中心、台詞・内心は原則除外）")
+    if ph["empty_body_warning"]:
+        print(f"-- 空本文・見出しのみ警告: {ph['empty_body_warning']}"
+              f"（見出し行 {ph['heading_lines']} / 本文段落"
+              f" {ph['body_paragraph_count']}）")
+    fi = ph["fullwidth_indent"]
+    print(f"  段落頭の全角空白: {fi['count']}件 行{fi['lines'][:10]}")
+    kn = ph["kore_ni_yori"]
+    print(f"  「これにより」: {kn['count']}件 行{kn['lines'][:10]}")
+    hc = ph["paragraph_head_connectives"]
+    print(f"  段落頭接続詞: 合計{hc['total']}回 {hc['counts']}"
+          f" / 最大連続{hc['max_consecutive']}段落")
+    se = ph["significance_expressions"]
+    print(f"  意義づけ表現: {se['count']}件 {se['breakdown']}")
+    co = ph["colons"]
+    print(f"  コロン: 行末{co['line_end_count']}件 行{co['line_end_lines'][:10]}"
+          f" / 「以下の通りです：」型{co['leadin_count']}件"
+          f" / 地の文内合計{co['total_in_narration']}件"
+          f"（{co['per_1000_narration_chars']}/1000字）")
+    md = ph["markdown_residue"]
+    print(f"  Markdown残骸: ** {md['bold_markers']['count']}件"
+          f" 行{md['bold_markers']['lines'][:10]}"
+          f" / 単語間の半角スペース"
+          f" {md['halfwidth_space_between_japanese']['count']}件"
+          f" 行{md['halfwidth_space_between_japanese']['lines'][:10]}"
+          f" / ／並列 {md['fullwidth_slash']['count']}件"
+          f" 行{md['fullwidth_slash']['lines'][:10]}"
+          f" / 行頭#見出し残り {md['heading_residual']['count']}件"
+          f" 行{md['heading_residual']['lines'][:10]}")
+    kd = ph["kanji_density"]
+    print(f"  漢語密度（近似）: 地の文の漢字比率 {kd['kanji_ratio']:.0%}"
+          f"（漢字{kd['kanji_count']}字/地の文"
+          f"{kd['narration_chars_excl_whitespace']}字）"
+          f" / 漢字4字以上の連続 {kd['kanji_run_4plus_count']}件"
+          f" 例{kd['kanji_run_4plus_examples']}")
+    eu = ph["euphemisms"]
+    print(f"  婉曲表現: {eu['count']}件 {eu['breakdown']}")
+    im = ph["importance_emphasis"]
+    print(f"  重要性の過剰強調: {im['count']}件 {im['breakdown']}")
+    orn = ph["ornate_phrases"]
+    print(f"  美辞麗句: {orn['count']}件"
+          f"（{orn['per_1000_narration_chars']}/1000字）{orn['breakdown']}")
+    no = ph["not_only"]
+    it = ph["itaru_made"]
+    print(f"  「だけでなく」系: {no['count']}件"
+          f"（{no['per_1000_narration_chars']}/1000字）{no['breakdown']}"
+          f" / 「に至るまで」: {it['count']}件 行{it['lines'][:10]}")
+    hs = ph["hedge_stacks"]
+    print(f"  ヘッジングの重ね: {len(hs)}か所")
+    for item in hs[:10]:
+        print(f"   {item}")
 
 
 def print_report(r: dict, profile: str | None = None) -> None:
@@ -787,6 +1102,7 @@ def print_report(r: dict, profile: str | None = None) -> None:
         print("-- ダッシュが奇数個（――の偶数使いを確認）")
     if r["exclamation_runs"]:
         print(f"-- ！？の連打 {r['exclamation_runs']}か所（要所だけか確認）")
+    print_prose_hints(r)
 
 
 def main() -> int:

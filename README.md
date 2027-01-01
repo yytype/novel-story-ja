@@ -15,9 +15,11 @@ novel_story_ja/
       genres.md                     ジャンル別の約束事
       prose-and-style.md            文の仕上げ・段落・会話・書式・葛藤・表現回転
       continuity-and-audit.md       知識管理・状態台帳・10話監査・失敗パターン
-      deslop-and-editing.md         AI味除去・推敲・AI語彙の3分類
+      deslop-and-editing.md         AI味除去・推敲・AI語彙の4分類
+      reader-simulation.md          初見読者シミュレーション・読者記憶
     profiles/
       adult-romance.md              成人向け（R18）場面の厚みと読者層の使い分け
+      author-voice.md               作者文体の抽出・検証
       josei-flowing-prose.md        女性向け・流れる文プロファイル（本人の気持ち）
       josei-quality-gates.md        初回ブロック比較・説明の橋・タイトル監査・全話検証
       predelivery-gate.md           提示前チェック（プロファイル別）
@@ -41,6 +43,9 @@ novel_story_ja/
     check_rhythm.py                 リズムゲート単体チェッカー
     check_duplicates.py             話をまたぐ重複段落・重複文・近似文の検査
     check_titles.py                 タイトル全件横断監査（正規化・収集件数・公開順）
+    clean_read.py                   注釈除去・内部リンクのテキスト化・残存検査
+    novel_notation.py               ルビ・傍点の媒体記法への変換
+    novel_init.py                   管理MD一式の雛形生成
     test_checks.py                  合成フィクスチャによる回帰テスト
 ```
 
@@ -48,6 +53,8 @@ novel_story_ja/
 
 1. `SKILL.md` の振り分けに従い、必要な reference だけを読む。
 2. 長編は `references/operations/templates.md` で管理MD一式を作り、文体プロファイルを1つ選んでから、第1話または第1〜5話を試作として確認して量産する。
+雛形は `python3 scripts/novel_init.py <作品フォルダ> [--title <作品名>]` でも生成できる。
+生成対象が1つでも既にあれば何も書かずに止まる。
 3. 原稿の点検は `python3 scripts/ja_prose_check.py <原稿> [...]`。
 `--json` で機械可読、`--min-chars 4000 --max-chars 5000` で文字数範囲、
 `--allow 決め台詞` で重複検出の例外、`--fail-on-range` で範囲外時に exit 1。
@@ -60,9 +67,15 @@ novel_story_ja/
 `--fail-on-male-isekai-gate`）を使う。プロファイルの数値ゲートを同時に課さない。
 番号付き日本語ファイル構成では、執筆前に
 `python3 scripts/novel_context.py <作品フォルダ> --ep <話数> --chars <人物>`、
+視点人物の知識範囲で絞る場合は `--pov <視点人物>` を足す。
 執筆後に `python3 scripts/novel_lint.py --brief <原稿>`、
 10話ごとに `python3 scripts/novel_consistency.py <作品フォルダ> --from <開始> --to <終了>`
 を使う。簡易判定に合格した通常話は通読しない。
+投稿用本文の注釈除去と残存確認は
+`python3 scripts/clean_read.py <原稿> [--out <出力>]`（残存があれば exit 1、
+既存の `--out` は上書きせず exit 2）、ルビ・傍点の変換は
+`python3 scripts/novel_notation.py --to kakuyomu|pixiv <原稿> [--out <出力>] [--strict]`
+（`--strict` では警告があると exit 1、既存の `--out` は上書きせず exit 2）。
 `scripts/check_rhythm.py \[--profile zamaa|josei-flow] <原稿> [...]`、
 `scripts/check_duplicates.py \[--min-sentence 25] <原稿フォルダ>`、
 タイトル監査は `scripts/check_titles.py --expected-count <総件数> <一覧や原稿...>`。
@@ -84,4 +97,6 @@ novel_story_ja/
 ## 更新履歴
 
 * 2026-12-26：初版
+* 2026-12-31：初見読者・作者文体・承認状態・記法変換等を追加
+* 2027-01-02：物語の背骨・場面接続・情報格差・タイトル点検・報告の組み立て等を追加
 

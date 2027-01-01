@@ -222,6 +222,111 @@ class CheckerTests(unittest.TestCase):
                      "--expected-count", "2", str(titles))
         self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
 
+    def test_clean_read_strips_and_warns(self):
+        src = self.write("draft.md",
+                         "<!-- 意図メモ -->\n彼は[[台所]]へ行った。\n"
+                         "[市場](market.md)で買った。\n")
+        result = run(str(SCRIPTS / "clean_read.py"), str(src))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("彼は台所へ行った。", result.stdout)
+        self.assertIn("市場で買った。", result.stdout)
+        self.assertNotIn("意図メモ", result.stdout)
+        leaked = self.write("leaked.md", "彼は歩いた。F01は次話で回収する。\n")
+        warn = run(str(SCRIPTS / "clean_read.py"), str(leaked))
+        self.assertEqual(warn.returncode, 1, warn.stdout + warn.stderr)
+        out = self.write("out.md", "既存\n")
+        refuse = run(str(SCRIPTS / "clean_read.py"), "--out", str(out),
+                     str(src))
+        self.assertEqual(refuse.returncode, 2)
+
+    def test_notation_conversion_and_strict(self):
+        src = self.write("notation.md",
+                         "｜魔法剣《まほうけん》を抜き、漢字《かんじ》と"
+                         "《《大事》》な約束をした。\n")
+        kakuyomu = run(str(SCRIPTS / "novel_notation.py"),
+                       "--to", "kakuyomu", str(src))
+        self.assertEqual(kakuyomu.returncode, 0,
+                         kakuyomu.stdout + kakuyomu.stderr)
+        self.assertIn("|魔法剣《まほうけん》", kakuyomu.stdout)
+        self.assertIn("|漢字《かんじ》", kakuyomu.stdout)
+        self.assertIn("《《大事》》", kakuyomu.stdout)
+        pixiv = run(str(SCRIPTS / "novel_notation.py"),
+                    "--to", "pixiv", str(src))
+        self.assertEqual(pixiv.returncode, 0, pixiv.stdout + pixiv.stderr)
+        self.assertIn("[[rb:魔法剣 > まほうけん]]", pixiv.stdout)
+        self.assertIn("[[emphasismark:大事>﹅]]", pixiv.stdout)
+        broken = self.write("broken.md", "｜魔法剣《まほうけんを抜いた。\n")
+        strict = run(str(SCRIPTS / "novel_notation.py"), "--to", "kakuyomu",
+                     "--strict", str(broken))
+        self.assertEqual(strict.returncode, 1,
+                         strict.stdout + strict.stderr)
+
+    def test_novel_init_creates_once(self):
+        work = self.dir / "new-work"
+        result = run(str(SCRIPTS / "novel_init.py"), str(work),
+                     "--title", "試作")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("README.md", "settings.md", "characters.md", "plot.md",
+                     "foreshadowing.md", "continuity.md", "publication.md",
+                     "production.md", "titles.md", "schedule.md", "checks.md"):
+            self.assertTrue((work / name).is_file(), name)
+        self.assertIn("承認", (work / "production.md").read_text(
+            encoding="utf-8"))
+        again = run(str(SCRIPTS / "novel_init.py"), str(work))
+        self.assertEqual(again.returncode, 2)
+
+    def test_prose_hints_detects_new_patterns(self):
+        text = ("第1話 試し\n\n"
+                "　これにより、計画は進んだ。さらに、準備も整った。\n\n"
+                "さらに、彼は**太字**のメモを見た。その事実は"
+                "浮き彫りにしており、重要な役割を果たしていた。\n\n"
+                "「これにより、さらに進む」\n")
+        path = self.write("hints.md", text)
+        result = run(str(SCRIPTS / "ja_prose_check.py"), str(path))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("追加チェック", result.stdout)
+        self.assertIn("これにより", result.stdout)
+        heading_only = self.write("heading.md", "# 第1話\n")
+        empty = run(str(SCRIPTS / "ja_prose_check.py"), str(heading_only))
+        self.assertEqual(empty.returncode, 0, empty.stdout + empty.stderr)
+        self.assertTrue("空本文" in empty.stdout
+                        or "見出しのみ" in empty.stdout
+                        or "極端に短い" in empty.stdout, empty.stdout)
+
+    def test_context_pov_and_consistency_warnings(self):
+        work = self.dir / "pov-work"
+        (work / "episodes").mkdir(parents=True)
+        (work / "characters.md").write_text(
+            "## 主人公\n口調は短い。主人公の秘密は鍵である。\n\n"
+            "## 相手役\n穏やか。\n", encoding="utf-8")
+        (work / "plot.md").write_text(
+            "| 2話 | 相手役の正体は王族である秘密 |\n"
+            "| 2話 | 主人公は市場へ行く（提案） |\n", encoding="utf-8")
+        (work / "foreshadowing.md").write_text(
+            "| F01 | 鍵 | 1話 | 2話 |  | 仕込み済 |\n", encoding="utf-8")
+        (work / "production.md").write_text(
+            "| 項目 | 状態 |\n|---|---|\n| プロット | 未承認 |\n",
+            encoding="utf-8")
+        (work / "continuity.md").write_text(
+            "一人称：俺\n\n## 禁止語\n- 禁止表現\n", encoding="utf-8")
+        (work / "episodes" / "第001話_始まり.md").write_text(
+            "第1話 始まり\n\n俺は市場へ行った。禁止表現が混ざった。TBD\n",
+            encoding="utf-8")
+        (work / "episodes" / "第002話_続き.md").write_text(
+            "第2話 続き\n\n俺は帰った。\n", encoding="utf-8")
+        context = run(str(SCRIPTS / "novel_context.py"), str(work),
+                      "--ep", "2", "--chars", "主人公", "--pov", "主人公")
+        self.assertEqual(context.returncode, 0,
+                         context.stdout + context.stderr)
+        self.assertNotIn("相手役の正体", context.stdout)
+        self.assertIn("除外", context.stdout)
+        consistency = run(str(SCRIPTS / "novel_consistency.py"), str(work),
+                          "--from", "1", "--to", "2")
+        self.assertEqual(consistency.returncode, 1,
+                         consistency.stdout + consistency.stderr)
+        self.assertTrue("未承認" in consistency.stdout
+                        or "承認" in consistency.stdout, consistency.stdout)
+        self.assertIn("禁止", consistency.stdout)
 
 
 if __name__ == "__main__":
